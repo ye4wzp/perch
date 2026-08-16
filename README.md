@@ -15,7 +15,7 @@ open build/Perch.app
 
 改名：`Package.swift`、`Resources/Info.plist`、`Scripts/bundle.sh` 三处的 `Perch` 字符串。
 
-## 当前状态（Phase 1、2 已完成）
+## 当前状态（Phase 1／2／2.5／3／5 已完成）
 
 - 点击图标折叠/展开隐藏区，⌥ + 点击展开「始终隐藏」区
 - 右键 / ⌃ + 点击 → **设置…**：勾选常驻图标、自动重新隐藏、分隔符显隐、开机启动
@@ -125,7 +125,22 @@ minX 是很大的负数，被挤出去的图标在更左边，所以折叠/展�
 
 ⚠️ 若 App 用的是 NSPopover 而非 NSMenu，当前的菜单层级检测判不出来，会提前移回。
 
-### Phase 4 — 产品化
+### Phase 5 — 布局 Profile（已完成）
+
+每套显示器配置各存一份常驻名单（`Profile.swift`），插拔显示器时自动切换。
+key 由各屏幕的 `localizedName` + 分辨率排序拼成——只用名称的话两台同型号显示器无法区分。
+
+`Settings.pinned` 改为代理到当前 Profile，因此 `enforce()` / `adoptArrangementIfNeeded()` /
+勾选逻辑全部无需改动。
+
+两个关键处理：
+
+- **新配置继承而非清空**：新建 Profile 的 `pinned` 为 nil，交给既有的收编逻辑接手当前排布，
+  否则第一次接显示器会把菜单栏扫空。
+- **延迟 2 秒再切**：`didChangeScreenParametersNotification` 在插拔时连发多次，
+  且菜单栏仍在重排，立即收编会把**运动中的中间态**记成规则。
+
+### Phase 4 — 产品化（未做）
 
 - Sparkle 自动更新
 - 授权：Ed25519 离线签名许可证，公钥硬编码，机器码绑定（不做纯本地日期锚点——删 plist 即可重置）
