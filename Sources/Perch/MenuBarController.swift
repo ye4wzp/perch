@@ -29,6 +29,7 @@ final class MenuBarController {
     private var showingAlwaysHidden = false
     private var rehideTimer: Timer?
     private var scanTimer: Timer?
+    private var profileTimer: Timer?
     private var knownWindowIDs: Set<CGWindowID> = []
     private var isEnforcing = false
     private var isTempShowing = false
@@ -73,6 +74,34 @@ final class MenuBarController {
         scanTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scanForNewItems() }
         }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.scheduleProfileSwitch() }
+        }
+    }
+
+    // MARK: - Layout profiles
+
+    /// Plugging a display in fires this notification several times, and the menu
+    /// bar keeps reflowing for a moment afterwards — adopting or enforcing during
+    /// that window would capture a layout that is still in motion.
+    private func scheduleProfileSwitch() {
+        profileTimer?.invalidate()
+        profileTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.switchProfileIfNeeded() }
+        }
+    }
+
+    private func switchProfileIfNeeded() {
+        guard ProfileStore.shared.refreshActive() else { return }
+        // A never-seen display setup inherits the arrangement carried over from the
+        // previous one instead of starting empty.
+        adoptArrangementIfNeeded()
+        knownWindowIDs = Set(CGS.menuBarWindowIDs(onScreenOnly: false))
+        enforce()
     }
 
     // MARK: - State

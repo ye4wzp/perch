@@ -38,7 +38,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
 @MainActor
 final class SettingsModel: ObservableObject {
+    struct ProfileRow: Identifiable {
+        let id: String
+        let name: String
+        let isActive: Bool
+        let count: Int
+    }
+
     @Published private(set) var rows: [MenuBarController.ItemRow] = []
+    @Published private(set) var profiles: [ProfileRow] = []
+    @Published private(set) var activeProfileName = ""
     @Published private(set) var accessibility = false
     @Published private(set) var screenRecording = false
     @Published private(set) var canManage = false
@@ -98,8 +107,19 @@ final class SettingsModel: ObservableObject {
         timer = nil
     }
 
+    func deleteProfile(_ key: String) {
+        ProfileStore.shared.remove(key: key)
+        refresh()
+    }
+
     func refresh() {
         rows = controller?.itemRows() ?? []
+        let store = ProfileStore.shared
+        activeProfileName = store.active?.name ?? ProfileStore.currentName
+        profiles = store.profiles.map {
+            ProfileRow(id: $0.key, name: $0.name, isActive: $0.key == store.activeKey,
+                       count: $0.pinned?.count ?? 0)
+        }
         accessibility = Permissions.isAccessibilityTrusted
         screenRecording = Permissions.isScreenRecordingTrusted
         canManage = controller?.canManage ?? false
@@ -208,6 +228,7 @@ struct SettingsView: View {
                 Button("全不选") { model.setAllPinned(false) }.buttonStyle(.link)
             }
             .disabled(!model.canManage)
+            profileBar
             if !model.canManage {
                 Text("两项权限都授予后才能管理常驻图标。")
                     .font(.caption)
@@ -230,6 +251,32 @@ struct SettingsView: View {
             }
             .frame(height: 260)
             .border(Color.secondary.opacity(0.2))
+        }
+    }
+
+    /// Each display setup keeps its own list and swaps in automatically, so the
+    /// user needs to see which one they are editing.
+    private var profileBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "display")
+                .foregroundStyle(.secondary)
+            Text("当前布局：\(model.activeProfileName)")
+                .font(.caption)
+            Spacer()
+            if model.profiles.count > 1 {
+                Menu("已保存 \(model.profiles.count) 套") {
+                    ForEach(model.profiles) { profile in
+                        if profile.isActive {
+                            Text("✓ \(profile.name)（\(profile.count) 个常驻）")
+                        } else {
+                            Button("删除「\(profile.name)」") { model.deleteProfile(profile.id) }
+                        }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(.caption)
+            }
         }
     }
 

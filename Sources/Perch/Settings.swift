@@ -31,14 +31,14 @@ enum Settings {
     @Pref(key: "UseBar", fallback: false)
     static var useBar: Bool
 
-    /// Identities that must stay in the visible section.
+    /// Identities that must stay in the visible section, for the display setup
+    /// currently attached.
     ///
     /// nil means the list was never established — the current arrangement is
     /// adopted as the starting rule rather than hiding everything.
+    @MainActor
     static var pinned: Set<String>? {
-        get { (UserDefaults.standard.object(forKey: pinnedKey) as? [String]).map(Set.init) }
-        set { UserDefaults.standard.set(newValue.map(Array.init), forKey: pinnedKey) }
+        get { ProfileStore.shared.active?.pinned }
+        set { ProfileStore.shared.updateActivePinned(newValue) }
     }
-
-    private static let pinnedKey = "PinnedItems"
 }
