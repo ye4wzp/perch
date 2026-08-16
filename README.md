@@ -3,13 +3,10 @@
 macOS 菜单栏图标管理工具。Developer ID 直分发路线（非 App Store），因此可以使用私有 CGS API 与
 CGEvent 合成，功能不受沙盒限制。
 
-> 与同目录的 `iBar-reconstruction/` 无代码关系。那份材料是对 iBar 商业化层的逆向记录，
-> 本项目是独立实现。正式开源/发布时请把两者拆到不同仓库，保持来源清白。
-
 ## 构建运行
 
 ```sh
-./Scripts/bundle.sh      # → build/Perch.app（universal + ad-hoc 签名）
+./Scripts/bundle.sh      # → build/Perch.app（universal，用钥匙串中的证书签名）
 open build/Perch.app
 ```
 
@@ -59,20 +56,31 @@ Perch --move SItem left 电池         # 把 Perch 自己的图标移到电池�
 ```
 
 把某个分隔符的 `NSStatusItem.length` 设成 `10_000`，它左边的所有图标会被**物理挤出屏幕左边缘**——
-这就是全部的隐藏原理，不需要任何系统权限（`ControlItem.setExpanded`）。展开状态下分隔符必须
+这就是全部的隐藏原理，不需要任何系统权限。展开状态下分隔符必须
 `image = nil` 且 `cell.isEnabled = false`，否则会露出一个 10000pt 宽的高亮按钮。
+
+分隔符有三种形态（`ControlItem.Presentation`）：`expanded`（10000pt 挤压）、
+`marker`（正常宽度显示箭头）、`discreet`（1pt，存在但不可见）。
+**关闭「显示分隔符图标」用的是 `discreet` 而不是移除状态项**——移除会把窗口一起带走，
+而分区判定、常驻规则、聚合面板全都依赖那个窗口的 frame，一移除就集体失效。
 
 位置持久化走 AppKit 自己的 `autosaveName`，落在用户默认域的
 `NSStatusItem Preferred Position <autosaveName>` 键上。移除状态项时 AppKit 会清掉该键，
-所以 `setPresent` 做了缓存回写。
+所以 `setPresent`（仅用于停用「始终隐藏」区）做了缓存回写。
+
+**折叠前必须确认自身图标在分隔符右侧**（`canCollapse`）。顺序反了再折叠，
+10000pt 会把切换图标自己也推出屏幕，而展开态的分隔符不可点击，位置又持久化——
+重启依然失联，只能删 defaults 恢复。所以顺序不对时宁可不折叠。
 
 ## 路线图
 
 ### Phase 2 — 枚举与移动（已完成，需辅助功能权限）
 
-**枚举**（`CGSPrivate.swift`）：`CGSGetProcessMenuBarWindowList` 取全部图标窗口，
-逐个 `CGSGetScreenRectForWindow` 拿坐标。必须再按 `kCGWindowLayer == kCGStatusWindowLevel`
-过滤，否则菜单栏本体（Window Server 的 Menubar 窗口，低一层）会混进来。
+**枚举**（`CGSPrivate.swift`）：`CGSGetProcessMenuBarWindowList` 取全部图标窗口 ID，
+再用**一次** `CGWindowListCreateDescriptionFromArray` 批量取归属/标题/坐标。
+必须按 `kCGWindowLayer == kCGStatusWindowLevel` 过滤，
+否则菜单栏本体（Window Server 的 Menubar 窗口，低一层）会混进来。
+需要最新坐标的场合（移动后确认）才单独调 `CGSGetScreenRectForWindow`。
 
 **分区**（`MenuBarItem.partition`）：按 frame 与分隔符 frame 的 minX/maxX 比较。展开的分隔符
 minX 是很大的负数，被挤出去的图标在更左边，所以折叠/展开两种状态用同一套判定。
@@ -144,14 +152,14 @@ key 由各屏幕的 `localizedName` + 分辨率排序拼成——只用名称的
 
 - Sparkle 自动更新
 - 授权：Ed25519 离线签名许可证，公钥硬编码，机器码绑定（不做纯本地日期锚点——删 plist 即可重置）
-- 差异化候选（Ice 至今未实现）：布局 Profile 按显示器/场景自动切换、图标分组、条件触发显示
+- 差异化候选（Ice 至今未实现）：图标分组、条件触发显示（按 Wi-Fi / 时间段切换 Profile）
 
 ## 开销
 
 空闲态 **90 秒消耗 0.01 秒 CPU（≈0.011%）**。达到这个数需要三件事，缺一件就会退化到 ~4%：
 
 1. **批量枚举**：`CGWindowListCreateDescriptionFromArray` 一次描述所有窗口。
-   逐个查询是每窗口一次窗口服务器往返，19 个图标 × 每 3 秒 × 多处调用 ≈ 每秒 20+ 次往返。
+   逐个查询是每窗口一次窗口服务器往返，19 个图标 × 每轮扫描 × 多处调用 ≈ 每秒 20+ 次往返。
 2. **缓存屏幕录制检测**：该检测本身要查窗口服务器，而且授权在重启前不生效，
    所以按进程生命周期缓存才是正确语义。
 3. **廉价变更门控**：轮询先用 `CGSGetProcessMenuBarWindowList` 比对窗口 ID 集合，
