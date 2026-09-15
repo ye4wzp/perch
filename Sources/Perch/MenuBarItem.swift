@@ -49,7 +49,11 @@ struct MenuBarItem {
             let frame = CGRect(dictionaryRepresentation: bounds),
             // The menu bar itself sits one level below the items and would
             // otherwise be treated as a very wide icon.
-            info[kCGWindowLayer] as? Int == Self.statusLevel
+            info[kCGWindowLayer] as? Int == Self.statusLevel,
+            // AppKit names every live status item window. Untitled ones are stale
+            // duplicates a disconnected display left behind; they still render
+            // (blank) and would otherwise be moved, listed and captured.
+            info[kCGWindowName] as? String != ""
         else {
             return nil
         }

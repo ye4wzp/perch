@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 enum Permissions {
     /// Required to post the synthesized ⌘-drag that moves an item.
@@ -32,6 +33,7 @@ enum Permissions {
             ? CGPreflightScreenCaptureAccess()
             : items.contains { $0.title != nil }
         screenRecordingCache = result
+        Logger.perch.notice("screen recording \(result ? "granted" : "missing", privacy: .public); pinned list \(result && isAccessibilityTrusted ? "active" : "disabled", privacy: .public)")
         return result
     }
 

@@ -46,6 +46,13 @@ Perch --move SItem left 电池         # 把 Perch 自己的图标移到电池�
 名称匹配窗口 title（`HItem`/`SItem`/`WiFi`）或 App 名（`电池`/`微信`）。移动结果由 AppKit
 写回各自的 `Preferred Position`，重启后保持。
 
+运行期日志（移动失败、enforce 中止、Profile 切换、权限判定）：
+
+```sh
+log stream --predicate 'subsystem == "dev.local.perch"'            # 实时
+log show --last 1d --predicate 'subsystem == "dev.local.perch"'    # 回溯（本机 log show 有时查不到 Default 级别，实时流可靠）
+```
+
 ## 机制
 
 菜单栏状态项从右向左排布，`preferredPosition` 越大越靠左：
@@ -81,6 +88,11 @@ Perch --move SItem left 电池         # 把 Perch 自己的图标移到电池�
 必须按 `kCGWindowLayer == kCGStatusWindowLevel` 过滤，
 否则菜单栏本体（Window Server 的 Menubar 窗口，低一层）会混进来。
 需要最新坐标的场合（移动后确认）才单独调 `CGSGetScreenRectForWindow`。
+
+**空 title 的窗口要丢弃**：外接显示器断开后，AppKit 为第二条菜单栏建的状态项窗口会残留——
+同进程、同层级、`kCGWindowName` 为空串、不在屏幕上，截图是透明的。不过滑掉的话它们会
+出现在设置列表和聚合面板里，而且电池的残留窗口恰好贴在分隔符右侧，每次 `enforce()` 都会
+先去拖它、失败、中止。无屏幕录制权限时 title 是 nil 而非空串，两者不冲突。
 
 **分区**（`MenuBarItem.partition`）：按 frame 与分隔符 frame 的 minX/maxX 比较。展开的分隔符
 minX 是很大的负数，被挤出去的图标在更左边，所以折叠/展开两种状态用同一套判定。
@@ -136,7 +148,9 @@ minX 是很大的负数，被挤出去的图标在更左边，所以折叠/展�
 ### Phase 5 — 布局 Profile（已完成）
 
 每套显示器配置各存一份常驻名单（`Profile.swift`），插拔显示器时自动切换。
-key 由各屏幕的 `localizedName` + 分辨率排序拼成——只用名称的话两台同型号显示器无法区分。
+key 由各屏幕的显示器 UUID（`CGDisplayCreateUUIDFromDisplayID`）排序拼成。早先用
+`localizedName@WxH`，结果同一块内建屏每换一次缩放就多一套 Profile，插拔瞬间名字还可能为空；
+启动时会把旧 key 里与当前配置同名的那套迁移到 UUID key，其余删除。
 
 `Settings.pinned` 改为代理到当前 Profile，因此 `enforce()` / `adoptArrangementIfNeeded()` /
 勾选逻辑全部无需改动。

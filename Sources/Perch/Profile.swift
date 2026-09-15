@@ -29,21 +29,22 @@ final class ProfileStore {
         activeKey = Self.currentKey
         load()
         migrateLegacyListIfNeeded()
+        migrateResolutionKeysIfNeeded()
         ensureActiveExists()
     }
 
-    /// Identifies the attached displays. Names alone are ambiguous with two
-    /// identical monitors, so resolution is folded in.
+    /// Identifies the attached displays by hardware UUID, so the key survives
+    /// scaling changes and tells two identical monitors apart.
     static var currentKey: String {
-        let screens = NSScreen.screens.map {
-            "\($0.localizedName)@\(Int($0.frame.width))x\(Int($0.frame.height))"
-        }
-        return screens.sorted().joined(separator: " + ")
+        NSScreen.screens.compactMap(\.displayUUID).sorted().joined(separator: " + ")
     }
 
+    static let placeholderName = "未知显示器"
+
+    /// A display that was just plugged in may not have reported its name yet.
     static var currentName: String {
-        let names = NSScreen.screens.map(\.localizedName)
-        return names.isEmpty ? "未知显示器" : names.sorted().joined(separator: " + ")
+        let names = NSScreen.screens.map(\.localizedName).filter { !$0.isEmpty }
+        return names.isEmpty ? placeholderName : names.sorted().joined(separator: " + ")
     }
 
     /// Re-evaluates the current display setup. Returns true when the active
@@ -51,10 +52,15 @@ final class ProfileStore {
     @discardableResult
     func refreshActive() -> Bool {
         let key = Self.currentKey
-        guard key != activeKey else { return false }
+        let changed = key != activeKey
         activeKey = key
         ensureActiveExists()
-        return true
+        if let index = profiles.firstIndex(where: { $0.key == key }),
+           profiles[index].name == Self.placeholderName, Self.currentName != Self.placeholderName {
+            profiles[index].name = Self.currentName
+            save()
+        }
+        return changed
     }
 
     func updateActivePinned(_ pinned: Set<String>?) {
@@ -113,5 +119,29 @@ final class ProfileStore {
         profiles = [Profile(key: activeKey, name: Self.currentName, pinned: Set(legacy))]
         save()
         UserDefaults.standard.removeObject(forKey: Self.legacyKey)
+    }
+
+    /// Keys used to be `name@WxH` per screen, which spawned a new profile on every
+    /// scaling change. The current setup's list moves to its UUID key; the rest go.
+    private func migrateResolutionKeysIfNeeded() {
+        guard profiles.contains(where: { $0.key.contains("@") }) else { return }
+        let carried = profiles.first { $0.key.contains("@") && $0.name == Self.currentName }
+        profiles.removeAll { $0.key.contains("@") }
+        if let carried, active == nil {
+            profiles.append(Profile(key: activeKey, name: carried.name, pinned: carried.pinned))
+        }
+        save()
+    }
+}
+
+private extension NSScreen {
+    var displayUUID: String? {
+        guard
+            let displayID = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+            let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue()
+        else {
+            return nil
+        }
+        return CFUUIDCreateString(nil, uuid) as String
     }
 }

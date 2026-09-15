@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Owns the app icon and the section dividers, drives the hide/show state, and
 /// keeps the menu bar matching the pinned list.
@@ -97,6 +98,7 @@ final class MenuBarController {
 
     private func switchProfileIfNeeded() {
         guard ProfileStore.shared.refreshActive() else { return }
+        Logger.perch.notice("profile switched to \(ProfileStore.shared.active?.name ?? "", privacy: .public)")
         // A never-seen display setup inherits the arrangement carried over from the
         // previous one instead of starting empty.
         adoptArrangementIfNeeded()
@@ -140,7 +142,11 @@ final class MenuBarController {
             return
         }
         Task {
-            try? await MenuBarItemMover.move(iconItem, .rightOf(divider))
+            do {
+                try await MenuBarItemMover.move(iconItem, .rightOf(divider))
+            } catch {
+                Logger.perch.error("order repair failed: \(error.localizedDescription, privacy: .public)")
+            }
             apply()
         }
     }
@@ -227,7 +233,8 @@ final class MenuBarController {
                     await waitForInterfaceToClose(pid: item.ownerPID)
                 }
             } catch {
-                // Fall through: whatever was disturbed is restored below.
+                // Whatever was disturbed is restored below.
+                Logger.perch.error("activate \(item.displayName, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
             isTempShowing = false
             // The item belongs to the hidden section, so the pinned list takes it
@@ -358,6 +365,7 @@ final class MenuBarController {
                 do {
                     try await MenuBarItemMover.move(item, destination)
                 } catch {
+                    Logger.perch.error("enforce stopped at \(item.displayName, privacy: .public) (\(item.identity, privacy: .public)): \(error.localizedDescription, privacy: .public)")
                     return
                 }
             }
