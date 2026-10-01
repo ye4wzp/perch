@@ -36,7 +36,7 @@ final class MenuBarController {
     private var isTempShowing = false
     private lazy var settingsWindow = SettingsWindow(controller: self)
     private lazy var bar = PerchBar(
-        onSelect: { [weak self] in self?.activate($0) },
+        onSelect: { [weak self] in self?.activate($0, button: $1) },
         onDismiss: { [weak self] in self?.icon.setImage(Icons.collapsed) }
     )
 
@@ -214,7 +214,7 @@ final class MenuBarController {
 
     /// Brings a hidden item back into view just long enough to click it, so its
     /// menu opens where the user expects rather than off screen.
-    private func activate(_ item: MenuBarItem) {
+    private func activate(_ item: MenuBarItem, button: CGMouseButton) {
         icon.setImage(Icons.collapsed)
         guard canManage, !isTempShowing, !isEnforcing else { return }
         guard
@@ -229,7 +229,7 @@ final class MenuBarController {
             do {
                 try await MenuBarItemMover.move(item, .rightOf(divider))
                 if let shown = MenuBarItem(windowID: item.windowID) {
-                    try await MenuBarItemMover.click(shown)
+                    try await MenuBarItemMover.click(shown, button: button)
                     await waitForInterfaceToClose(pid: item.ownerPID)
                 }
             } catch {

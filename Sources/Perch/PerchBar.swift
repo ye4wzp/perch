@@ -16,12 +16,12 @@ final class PerchBar {
 
     private var panel: NSPanel?
     private var monitors: [Any] = []
-    private let onSelect: (MenuBarItem) -> Void
+    private let onSelect: (MenuBarItem, CGMouseButton) -> Void
     private let onDismiss: () -> Void
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    init(onSelect: @escaping (MenuBarItem) -> Void, onDismiss: @escaping () -> Void) {
+    init(onSelect: @escaping (MenuBarItem, CGMouseButton) -> Void, onDismiss: @escaping () -> Void) {
         self.onSelect = onSelect
         self.onDismiss = onDismiss
     }
@@ -42,9 +42,9 @@ final class PerchBar {
             return false
         }
 
-        let view = PerchBarView(entries: entries) { [weak self] entry in
+        let view = PerchBarView(entries: entries) { [weak self] entry, button in
             self?.hide()
-            self?.onSelect(entry.item)
+            self?.onSelect(entry.item, button)
         }
         let hosting = NSHostingView(rootView: view)
         hosting.layout()
@@ -124,18 +124,14 @@ final class PerchBar {
 
 private struct PerchBarView: View {
     let entries: [PerchBar.Entry]
-    let onSelect: (PerchBar.Entry) -> Void
+    let onSelect: (PerchBar.Entry, CGMouseButton) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(entries) { entry in
-                Button {
-                    onSelect(entry)
-                } label: {
-                    Image(nsImage: entry.image)
-                        .frame(width: entry.image.size.width, height: NSStatusBar.system.thickness)
-                }
-                .buttonStyle(.plain)
+                Image(nsImage: entry.image)
+                    .frame(width: entry.image.size.width, height: NSStatusBar.system.thickness)
+                    .overlay(ClickCatcher { onSelect(entry, $0) })
             }
         }
         .padding(.horizontal, 6)
@@ -146,5 +142,39 @@ private struct PerchBarView: View {
                 .strokeBorder(Color.primary.opacity(0.12))
         )
         .fixedSize()
+    }
+}
+
+/// A SwiftUI `Button` only reacts to the left button, so the real item's context
+/// menu would be unreachable from the panel.
+private struct ClickCatcher: NSViewRepresentable {
+    let onClick: (CGMouseButton) -> Void
+
+    func makeNSView(context: Context) -> CatcherView {
+        CatcherView()
+    }
+
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.onClick = onClick
+    }
+
+    final class CatcherView: NSView {
+        var onClick: ((CGMouseButton) -> Void)?
+
+        // The panel never becomes key, so without this the first click is eaten.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {}
+
+        override func mouseUp(with event: NSEvent) {
+            // ⌃-click means right-click in the menu bar too.
+            onClick?(event.modifierFlags.contains(.control) ? .right : .left)
+        }
+
+        override func rightMouseDown(with event: NSEvent) {}
+
+        override func rightMouseUp(with event: NSEvent) {
+            onClick?(.right)
+        }
     }
 }
