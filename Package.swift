@@ -8,7 +8,13 @@ let package = Package(
         .executableTarget(
             name: "Perch",
             path: "Sources/Perch",
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("SwiftUI"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("ServiceManagement")
+            ]
         )
     ]
 )

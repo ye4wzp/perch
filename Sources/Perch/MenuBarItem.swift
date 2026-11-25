@@ -27,7 +27,7 @@ struct MenuBarItem {
         return !Self.immovable.contains("\(bundleID):\(title)")
     }
 
-    /// Perch's own icon and dividers, which the UI lists separately.
+    /// Perch's own icon, dividers, and integrated monitor widgets.
     var isOwnedByPerch: Bool { ownerPID == getpid() }
 
     /// Stable across relaunches, unlike `windowID`. Without Screen Recording the
@@ -76,6 +76,43 @@ struct MenuBarItem {
     /// past the screen edge.
     static func all(onScreenOnly: Bool = false) -> [MenuBarItem] {
         items(for: CGS.menuBarWindowIDs(onScreenOnly: onScreenOnly))
+    }
+
+    /// Filters items to the same display menu bar as `anchorFrame` (the hidden divider),
+    /// excluding status items that belong to other attached monitors while preserving items
+    /// pushed off-screen to the left of an expanded divider.
+    static func filteringToSameDisplay(_ items: [MenuBarItem], anchorFrame: CGRect?) -> [MenuBarItem] {
+        guard let anchor = anchorFrame else { return items }
+        let displayBounds = activeDisplayBounds()
+        guard displayBounds.count > 1 else {
+            return items.filter { abs($0.frame.midY - anchor.midY) <= 16 }
+        }
+
+        let anchorPoint = CGPoint(x: anchor.maxX - 1, y: anchor.midY)
+        let primaryBounds = displayBounds.first { $0.contains(anchorPoint) }
+        let otherBounds = displayBounds.filter { $0 != primaryBounds }
+
+        return items.filter { item in
+            guard abs(item.frame.midY - anchor.midY) <= 16 else { return false }
+            // Pushed past the left edge of the divider belongs to this display's hidden section.
+            if item.frame.maxX <= anchor.minX + 4 {
+                return true
+            }
+            let mid = CGPoint(x: item.frame.midX, y: item.frame.midY)
+            if let primaryBounds, primaryBounds.contains(mid) {
+                return true
+            }
+            // Drop items that sit cleanly inside another monitor's menu bar.
+            return !otherBounds.contains { $0.contains(mid) }
+        }
+    }
+
+    private static func activeDisplayBounds() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return [] }
+        return displays.prefix(Int(count)).map { CGDisplayBounds($0) }
     }
 
     /// Describes every window in a single trip to the window server. Querying them
@@ -144,8 +181,9 @@ extension MenuBarItem {
         guard let hiddenDivider else {
             return [.visible: items]
         }
+        let scoped = filteringToSameDisplay(items, anchorFrame: hiddenDivider)
         var result: [MenuBarSectionKind: [MenuBarItem]] = [:]
-        for item in items {
+        for item in scoped {
             let kind: MenuBarSectionKind
             if item.frame.minX >= hiddenDivider.maxX {
                 kind = .visible

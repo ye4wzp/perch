@@ -4,7 +4,7 @@ import os
 /// Owns the app icon and the section dividers, drives the hide/show state, and
 /// keeps the menu bar matching the pinned list.
 ///
-/// Layout, left to right: [always-hidden items] AH · [hidden items] H · [visible items] S
+/// Layout, left to right: [always-hidden items] AH · [hidden items] H · [visible items] S · [Monitor widgets]
 /// A higher preferred position places an item further left, so S=0, H=1, AH=2.
 @MainActor
 final class MenuBarController {
@@ -25,6 +25,7 @@ final class MenuBarController {
     private let icon: ControlItem
     private let hiddenDivider: ControlItem
     private var alwaysHiddenDivider: ControlItem?
+    let monitorController: MonitorStatusController
 
     private var showingHidden = false
     private var showingAlwaysHidden = false
@@ -32,20 +33,30 @@ final class MenuBarController {
     private var scanTimer: Timer?
     private var profileTimer: Timer?
     private var knownWindowIDs: Set<CGWindowID> = []
+    private var failedWindowCooldowns: [CGWindowID: Date] = [:]
     private var isEnforcing = false
     private var isTempShowing = false
-    private lazy var settingsWindow = SettingsWindow(controller: self)
+    private lazy var settingsWindow = SettingsWindow(controller: self, monitorController: monitorController)
     private lazy var bar = PerchBar(
         onSelect: { [weak self] in self?.activate($0, button: $1) },
+        onPin: { [weak self] item in
+            self?.icon.setImage(Icons.collapsed)
+            self?.setPinned(true, identity: item.identity)
+        },
         onDismiss: { [weak self] in self?.icon.setImage(Icons.collapsed) }
     )
 
-    init() {
+    init(monitorController: MonitorStatusController) {
+        self.monitorController = monitorController
         icon = ControlItem(autosaveName: Autosave.icon, defaultPosition: 0, image: Icons.collapsed)
         hiddenDivider = ControlItem(autosaveName: Autosave.hidden, defaultPosition: 1, image: Icons.divider)
 
         icon.onClick = { [weak self] in self?.handleClick($0) }
         hiddenDivider.onClick = { [weak self] in self?.handleClick($0) }
+
+        monitorController.onOpenSettings = { [weak self] in
+            self?.showSettings(tab: .monitor)
+        }
 
         if Settings.alwaysHiddenEnabled {
             makeAlwaysHiddenDivider()
@@ -59,7 +70,7 @@ final class MenuBarController {
             Settings.didOnboard = true
             showingHidden = true
             apply()
-            DispatchQueue.main.async { [weak self] in self?.showSettings() }
+            DispatchQueue.main.async { [weak self] in self?.showSettings(tab: .icons) }
         }
 
         DispatchQueue.main.async { [weak self] in self?.start() }
@@ -99,8 +110,7 @@ final class MenuBarController {
     private func switchProfileIfNeeded() {
         guard ProfileStore.shared.refreshActive() else { return }
         Logger.perch.notice("profile switched to \(ProfileStore.shared.active?.name ?? "", privacy: .public)")
-        // A never-seen display setup inherits the arrangement carried over from the
-        // previous one instead of starting empty.
+        failedWindowCooldowns.removeAll()
         adoptArrangementIfNeeded()
         knownWindowIDs = Set(CGS.menuBarWindowIDs(onScreenOnly: false))
         enforce()
@@ -198,8 +208,6 @@ final class MenuBarController {
             return
         }
         guard let screen = NSScreen.main, let divider = hiddenDivider.frame else {
-            // Without a divider frame there is nothing to aggregate; fall back to
-            // expanding the bar itself rather than leaving the click dead.
             setShowing(hidden: !showingHidden, alwaysHidden: false)
             return
         }
@@ -213,7 +221,7 @@ final class MenuBarController {
     }
 
     /// Brings a hidden item back into view just long enough to click it, so its
-    /// menu opens where the user expects rather than off screen.
+    /// menu or popover opens where the user expects rather than off screen.
     private func activate(_ item: MenuBarItem, button: CGMouseButton) {
         icon.setImage(Icons.collapsed)
         guard canManage, !isTempShowing, !isEnforcing else { return }
@@ -227,26 +235,28 @@ final class MenuBarController {
         isTempShowing = true
         Task {
             do {
+                let beforeWindows = Self.onScreenNonStatusWindowIDs(pid: item.ownerPID)
                 try await MenuBarItemMover.move(item, .rightOf(divider))
                 if let shown = MenuBarItem(windowID: item.windowID) {
                     try await MenuBarItemMover.click(shown, button: button)
-                    await waitForInterfaceToClose(pid: item.ownerPID)
+                    await waitForInterfaceToClose(pid: item.ownerPID, beforeWindows: beforeWindows)
                 }
             } catch {
-                // Whatever was disturbed is restored below.
                 Logger.perch.error("activate \(item.displayName, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
             isTempShowing = false
-            // The item belongs to the hidden section, so the pinned list takes it
-            // back — and does so with an on-screen drop point, which a direct
-            // return move would not have while the section is collapsed.
             enforce()
         }
     }
 
-    private func waitForInterfaceToClose(pid: pid_t) async {
-        try? await Task.sleep(for: .milliseconds(400))
-        for _ in 0..<200 where Self.hasOpenInterface(pid: pid) {
+    /// Tracks both traditional NSMenus (`>= popUpMenuWindow`) and NSPopovers /
+    /// SwiftUI MenuBarExtra panels (any new window opened by `pid` after the click).
+    private func waitForInterfaceToClose(pid: pid_t, beforeWindows: Set<CGWindowID>) async {
+        try? await Task.sleep(for: .milliseconds(450))
+        for _ in 0..<240 {
+            let menuOpen = Self.hasOpenInterface(pid: pid)
+            let popoverOpen = Self.hasNewNonStatusWindow(pid: pid, excluding: beforeWindows)
+            guard menuOpen || popoverOpen else { break }
             try? await Task.sleep(for: .milliseconds(250))
         }
     }
@@ -265,18 +275,37 @@ final class MenuBarController {
         }
     }
 
+    private static func onScreenNonStatusWindowIDs(pid: pid_t) -> Set<CGWindowID> {
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+        ) as? [[CFString: Any]] else {
+            return []
+        }
+        let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
+        var ids = Set<CGWindowID>()
+        for info in list {
+            guard info[kCGWindowOwnerPID] as? pid_t == pid,
+                  let wid = info[kCGWindowNumber] as? CGWindowID,
+                  let layer = info[kCGWindowLayer] as? Int,
+                  layer != statusLevel
+            else { continue }
+            ids.insert(wid)
+        }
+        return ids
+    }
+
+    private static func hasNewNonStatusWindow(pid: pid_t, excluding before: Set<CGWindowID>) -> Bool {
+        let current = onScreenNonStatusWindowIDs(pid: pid)
+        return !current.subtracting(before).isEmpty
+    }
+
     // MARK: - Pinned list
 
     private func externalItems() -> [MenuBarItem] {
-        MenuBarItem.all().filter { !$0.isOwnedByPerch }
+        let all = MenuBarItem.all().filter { !$0.isOwnedByPerch }
+        return MenuBarItem.filteringToSameDisplay(all, anchorFrame: hiddenDivider.frame)
     }
 
-    /// The first run inherits whatever is already visible, so enabling the feature
-    /// never sweeps the user's menu bar clean.
-    ///
-    /// Deferred until Screen Recording is granted: without it every Control Center
-    /// icon shares one identity, and a list seeded from those would mismatch every
-    /// item the moment titles become readable.
     private func adoptArrangementIfNeeded() {
         guard
             Settings.pinned == nil,
@@ -290,7 +319,6 @@ final class MenuBarController {
         )
     }
 
-    /// Both permissions are required: one to identify items, one to move them.
     var canManage: Bool {
         Permissions.isAccessibilityTrusted && Permissions.isScreenRecordingTrusted
     }
@@ -312,73 +340,82 @@ final class MenuBarController {
         var list = Settings.pinned ?? []
         if shouldPin { list.insert(identity) } else { list.remove(identity) }
         Settings.pinned = list
+        failedWindowCooldowns.removeAll()
+        enforce()
+    }
+
+    /// Batch updates pinned identities in a single defaults write and single enforce pass.
+    func setAllPinned(_ shouldPin: Bool, identities: [String]) {
+        var list = Settings.pinned ?? []
+        if shouldPin {
+            list.formUnion(identities)
+        } else {
+            list.subtract(identities)
+        }
+        Settings.pinned = list
+        failedWindowCooldowns.removeAll()
         enforce()
     }
 
     private func scanForNewItems() {
         adoptArrangementIfNeeded()
         repairOrderIfNeeded()
-        // Building items reads window titles, which counts as screen capture and
-        // keeps the system's recording indicator lit. Gate it behind one cheap CGS
-        // call so the steady state touches no capture API at all.
+        // Gate behind one cheap CGS call so steady state touches no capture API at all.
         let windowIDs = Set(CGS.menuBarWindowIDs(onScreenOnly: false))
         guard windowIDs != knownWindowIDs else { return }
         knownWindowIDs = windowIDs
-        // Gate on windows rather than identities: an app that relaunches keeps its
-        // identity but gets a new window, and losing its place is exactly the case
-        // the pinned list exists to fix. `enforce` is free when nothing is misplaced.
+        // Clear stale cooldowns for disappeared windows.
+        failedWindowCooldowns = failedWindowCooldowns.filter { windowIDs.contains($0.key) }
         enforce()
     }
 
     /// Moves every misplaced item to the side its pinned state calls for.
-    ///
-    /// Each move invalidates the frames of everything around it, so the list is
-    /// recomputed after every step rather than planned up front.
+    /// Skips individual items that fail instead of aborting the entire pass.
     func enforce() {
         guard !isEnforcing, !isTempShowing, canManage else { return }
+        guard !monitorController.isPopoverShown else { return }
         guard NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else { return }
-        // A synthesized drag would slam shut whatever menu the user is reading.
-        // Skipping is harmless; the scan timer comes back around.
         guard !Self.hasOpenInterface() else { return }
-        guard nextMisplaced() != nil else { return }
+
+        let now = Date()
+        let activeCooldowns = Set(failedWindowCooldowns.compactMap { $0.value > now ? $0.key : nil })
+        guard nextMisplaced(excluding: activeCooldowns) != nil else { return }
 
         isEnforcing = true
         let wasShowing = showingHidden
-        // Drop points have to be on screen, which they are not while collapsed.
         setShowing(hidden: true, alwaysHidden: showingAlwaysHidden)
 
         Task {
             defer {
                 isEnforcing = false
-                // With auto-rehide off there is no timer to collapse the section
-                // again, and the user never asked for it to open — restore it here.
                 if !wasShowing, !Settings.autoRehide {
                     setShowing(hidden: false, alwaysHidden: false)
                 } else {
-                    // Unconditional: enforcement invalidated any timer that was
-                    // already pending, including one the user's own click started.
                     scheduleRehide()
                 }
             }
+            var skipped = activeCooldowns
             for _ in 0..<30 {
-                guard let (item, destination) = nextMisplaced() else { return }
+                guard let (item, destination) = nextMisplaced(excluding: skipped) else { return }
                 do {
                     try await MenuBarItemMover.move(item, destination)
+                    failedWindowCooldowns.removeValue(forKey: item.windowID)
                 } catch {
-                    Logger.perch.error("enforce stopped at \(item.displayName, privacy: .public) (\(item.identity, privacy: .public)): \(error.localizedDescription, privacy: .public)")
-                    return
+                    Logger.perch.error("enforce skipped \(item.displayName, privacy: .public) (\(item.identity, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                    skipped.insert(item.windowID)
+                    failedWindowCooldowns[item.windowID] = Date().addingTimeInterval(60)
                 }
             }
         }
     }
 
-    /// One window-server round trip: the divider is in the same list as everything
-    /// else, so there is no need to describe it separately.
-    private func nextMisplaced() -> (MenuBarItem, MenuBarItemMover.Destination)? {
+    private func nextMisplaced(excluding skipped: Set<CGWindowID>) -> (MenuBarItem, MenuBarItemMover.Destination)? {
         guard let dividerID = hiddenDivider.windowID, let pinned = Settings.pinned else { return nil }
-        let items = MenuBarItem.all()
-        guard let divider = items.first(where: { $0.windowID == dividerID }) else { return nil }
-        for item in items where !item.isOwnedByPerch && item.isMovable {
+        let rawItems = MenuBarItem.all()
+        guard let divider = rawItems.first(where: { $0.windowID == dividerID }) else { return nil }
+        let scoped = MenuBarItem.filteringToSameDisplay(rawItems, anchorFrame: divider.frame)
+
+        for item in scoped where !item.isOwnedByPerch && item.isMovable && !skipped.contains(item.windowID) {
             let isVisible = item.frame.minX >= divider.frame.maxX
             let shouldBeVisible = pinned.contains(item.identity)
             if isVisible != shouldBeVisible {
@@ -399,9 +436,8 @@ final class MenuBarController {
         }
     }
 
-    /// Rehiding while the pointer sits in the menu bar would fight the user, so defer.
     private func rehideIfPointerAway() {
-        if isPointerInMenuBar || settingsWindow.isVisible {
+        if isPointerInMenuBar || settingsWindow.isVisible || monitorController.isPopoverShown {
             scheduleRehide()
         } else {
             setShowing(hidden: false, alwaysHidden: false)
@@ -420,7 +456,21 @@ final class MenuBarController {
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(plain("设置…", action: #selector(showSettings)))
+        menu.addItem(plain("系统监控面板", action: #selector(openMonitorDashboard)))
+        menu.addItem(.separator())
+
+        let sleep = monitorController.sleepController
+        menu.addItem(plain(
+            sleep.keepDisplayAwake ? "✓ 保持亮屏（点击关闭）" : "开启保持亮屏",
+            action: #selector(toggleKeepAwake)
+        ))
+        menu.addItem(plain(
+            sleep.lidClosedNoSleep ? "✓ 合盖不休眠（点击关闭）" : "开启合盖不休眠…",
+            action: #selector(toggleLidSleep)
+        ))
+        menu.addItem(.separator())
+
+        menu.addItem(plain("设置…", action: #selector(openSettingsDefault)))
         menu.addItem(.separator())
         menu.addItem(plain("退出 Perch", action: #selector(quit)))
         return menu
@@ -432,9 +482,27 @@ final class MenuBarController {
         return item
     }
 
-    @objc func showSettings() {
-        setShowing(hidden: true, alwaysHidden: showingAlwaysHidden)
-        settingsWindow.show()
+    @objc private func openMonitorDashboard() {
+        monitorController.showDashboard(anchoredTo: nil)
+    }
+
+    @objc private func toggleKeepAwake() {
+        monitorController.sleepController.toggleKeepDisplayAwake()
+    }
+
+    @objc private func toggleLidSleep() {
+        monitorController.sleepController.toggleLidClosedNoSleep()
+    }
+
+    @objc private func openSettingsDefault() {
+        showSettings(tab: .icons)
+    }
+
+    func showSettings(tab: SettingsTab = .icons) {
+        if tab == .icons {
+            setShowing(hidden: true, alwaysHidden: showingAlwaysHidden)
+        }
+        settingsWindow.show(tab: tab)
     }
 
     @objc private func quit() {

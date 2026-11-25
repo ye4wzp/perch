@@ -2,21 +2,34 @@ import AppKit
 import Combine
 import SwiftUI
 
+enum SettingsTab: Int, Hashable {
+    case icons = 0
+    case monitor = 1
+}
+
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let model: SettingsModel
+    private let monitorController: MonitorStatusController
     private var window: NSWindow?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
-    init(controller: MenuBarController) {
+    init(controller: MenuBarController, monitorController: MonitorStatusController) {
         self.model = SettingsModel(controller: controller)
+        self.monitorController = monitorController
         super.init()
     }
 
-    func show() {
+    func show(tab: SettingsTab = .icons) {
+        model.selectedTab = tab
         if window == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            let root = SettingsView(
+                model: model,
+                monitorSettings: monitorController.settings,
+                sleepController: monitorController.sleepController
+            )
+            let window = NSWindow(contentViewController: NSHostingController(rootView: root))
             window.title = "Perch 设置"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
@@ -45,6 +58,9 @@ final class SettingsModel: ObservableObject {
         let count: Int
     }
 
+    @Published var selectedTab: SettingsTab = .icons
+    @Published var searchText: String = ""
+
     @Published private(set) var rows: [MenuBarController.ItemRow] = []
     @Published private(set) var profiles: [ProfileRow] = []
     @Published private(set) var activeProfileName = ""
@@ -62,8 +78,15 @@ final class SettingsModel: ObservableObject {
     private weak var controller: MenuBarController?
     private var timer: Timer?
     private var cancellables = Set<AnyCancellable>()
-    /// Suppresses write-back while `refresh` pulls real state into the bindings.
     private var isSyncing = false
+
+    var filteredRows: [MenuBarController.ItemRow] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return rows }
+        return rows.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     init(controller: MenuBarController) {
         self.controller = controller
@@ -93,8 +116,6 @@ final class SettingsModel: ObservableObject {
     }
 
     func startRefreshing() {
-        // Reopening an already-open window would otherwise orphan the previous
-        // timer, which keeps enumerating (and reading titles) forever.
         stopRefreshing()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
@@ -113,7 +134,9 @@ final class SettingsModel: ObservableObject {
     }
 
     func refresh() {
-        rows = controller?.itemRows() ?? []
+        if selectedTab == .icons {
+            rows = controller?.itemRows() ?? []
+        }
         let store = ProfileStore.shared
         activeProfileName = store.active?.name ?? ProfileStore.currentName
         profiles = store.profiles.map {
@@ -126,7 +149,6 @@ final class SettingsModel: ObservableObject {
 
         isSyncing = true
         defer { isSyncing = false }
-        // Registration can fail, so the toggle reflects the service, not the click.
         launchAtLogin = LaunchAtLogin.isEnabled
     }
 
@@ -141,9 +163,8 @@ final class SettingsModel: ObservableObject {
     }
 
     func setAllPinned(_ pinned: Bool) {
-        for row in rows where row.isMovable {
-            controller?.setPinned(pinned, identity: row.id)
-        }
+        let targets = filteredRows.filter(\.isMovable).map(\.id)
+        controller?.setAllPinned(pinned, identities: targets)
         refresh()
     }
 
@@ -164,16 +185,45 @@ final class SettingsModel: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var monitorSettings: MonitorSettingsStore
+    @ObservedObject var sleepController: SleepController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            permissions
-            pinnedList
-            options
+        VStack(spacing: 0) {
+            Picker("", selection: $model.selectedTab) {
+                Label("图标收纳", systemImage: "menubar.rectangle").tag(SettingsTab.icons)
+                Label("系统监控", systemImage: "bolt.fill").tag(SettingsTab.monitor)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            if model.selectedTab == .icons {
+                iconsSettingsBody
+            } else {
+                monitorSettingsBody
+            }
         }
-        .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
         .onAppear { model.refresh() }
+    }
+
+    // MARK: - Tab 1: Icon Management
+
+    private var iconsSettingsBody: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                permissions
+                pinnedList
+                options
+            }
+            .padding(18)
+        }
+        .frame(height: 580)
     }
 
     private var permissions: some View {
@@ -219,22 +269,50 @@ struct SettingsView: View {
     }
 
     private var pinnedList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let pinnedCount = model.rows.filter(\.isPinned).count
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("常驻图标").font(.headline)
-                Text("勾选的图标始终显示").font(.caption).foregroundStyle(.secondary)
+                Text("已常驻 \(pinnedCount)/\(model.rows.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("全选") { model.setAllPinned(true) }.buttonStyle(.link)
                 Button("全不选") { model.setAllPinned(false) }.buttonStyle(.link)
             }
             .disabled(!model.canManage)
+
             profileBar
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("搜索菜单栏图标…", text: $model.searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                if !model.searchText.isEmpty {
+                    Button {
+                        model.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+
             if !model.canManage {
                 Text("两项权限都授予后才能管理常驻图标。")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
-            List(model.rows) { row in
+
+            List(model.filteredRows) { row in
                 Toggle(isOn: model.pinBinding(row)) {
                     HStack(spacing: 8) {
                         if let icon = row.icon {
@@ -249,13 +327,11 @@ struct SettingsView: View {
                 .toggleStyle(.checkbox)
                 .disabled(!row.isMovable || !model.canManage)
             }
-            .frame(height: 260)
+            .frame(height: 220)
             .border(Color.secondary.opacity(0.2))
         }
     }
 
-    /// Each display setup keeps its own list and swaps in automatically, so the
-    /// user needs to see which one they are editing.
     private var profileBar: some View {
         HStack(spacing: 6) {
             Image(systemName: "display")
@@ -282,7 +358,7 @@ struct SettingsView: View {
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("选项").font(.headline)
+            Text("收纳选项").font(.headline)
             HStack {
                 Toggle("自动重新隐藏", isOn: $model.autoRehide)
                 Picker("", selection: $model.rehideDelay) {
@@ -298,10 +374,176 @@ struct SettingsView: View {
             Toggle("展开时用独立面板显示隐藏图标（刘海屏推荐）", isOn: $model.useBar)
             Toggle("显示分隔符图标", isOn: $model.showDividers)
             Toggle("启用「始终隐藏」区（⌥ + 点击展开）", isOn: $model.alwaysHiddenEnabled)
-            Toggle("开机时启动", isOn: $model.launchAtLogin)
+            Toggle("开机时启动 Perch", isOn: $model.launchAtLogin)
             Text("按住 ⌘ 拖动菜单栏图标可手动调整顺序。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    // MARK: - Tab 2: System Monitor & Power
+
+    private var monitorSettingsBody: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                monitorSection(title: "状态栏监控模块", subtitle: "监控项归属 Perch 自身，默认常驻在右侧，不会被误收纳；按住 ⌘ 可自由拖动") {
+                    Toggle("启用状态栏系统监控", isOn: $monitorSettings.monitorEnabled)
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.bottom, 4)
+
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                        ForEach(ModuleKind.allCases) { module in
+                            let isOn = monitorSettings.enabledModules.contains(module)
+                            Button {
+                                monitorSettings.toggleModule(module)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: module.sfSymbol)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+                                        .frame(width: 14)
+                                    Text(module.title)
+                                        .font(.system(size: 11.5, weight: isOn ? .semibold : .regular))
+                                    Spacer()
+                                    Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(isOn ? Color.accentColor : Color.secondary.opacity(0.5))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(isOn ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!monitorSettings.monitorEnabled)
+                            .opacity(monitorSettings.monitorEnabled ? 1 : 0.45)
+                        }
+                    }
+                }
+
+                monitorSection(title: "功率与状态栏样式") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("功率口径")
+                                .font(.system(size: 12))
+                            Spacer()
+                            Picker("", selection: $monitorSettings.powerDisplayMode) {
+                                ForEach(PowerDisplayMode.allCases) { mode in
+                                    Text(mode.title).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 225)
+                        }
+
+                        HStack {
+                            Text("状态栏样式")
+                                .font(.system(size: 12))
+                            Spacer()
+                            Picker("", selection: $monitorSettings.statusBarStyle) {
+                                ForEach(StatusBarStyle.allCases) { st in
+                                    Text(st.title).tag(st)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 170)
+                        }
+
+                        Toggle("放电功率显示负号（如 -9.6W）", isOn: $monitorSettings.showPowerSign)
+                            .font(.system(size: 12))
+
+                        HStack {
+                            Text("高功耗预警阈值（变橙色）")
+                                .font(.system(size: 12))
+                            Spacer()
+                            Picker("", selection: $monitorSettings.highPowerWarningWatts) {
+                                Text("12 W").tag(12.0)
+                                Text("15 W").tag(15.0)
+                                Text("18 W").tag(18.0)
+                                Text("22 W").tag(22.0)
+                                Text("28 W").tag(28.0)
+                            }
+                            .labelsHidden()
+                            .frame(width: 90)
+                        }
+                    }
+                }
+
+                monitorSection(title: "采样频率与单位") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("刷新频率")
+                                .font(.system(size: 12))
+                            Spacer()
+                            Picker("", selection: $monitorSettings.refreshInterval) {
+                                Text("1 秒").tag(1.0)
+                                Text("2 秒（推荐）").tag(2.0)
+                                Text("3 秒").tag(3.0)
+                                Text("5 秒").tag(5.0)
+                            }
+                            .labelsHidden()
+                            .frame(width: 130)
+                        }
+
+                        HStack {
+                            Text("温度单位")
+                                .font(.system(size: 12))
+                            Spacer()
+                            Picker("", selection: $monitorSettings.temperatureUnit) {
+                                ForEach(TemperatureUnit.allCases) { u in
+                                    Text(u.symbol).tag(u)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 100)
+                        }
+                    }
+                }
+
+                monitorSection(title: "休眠安全保护") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("电量低于 \(monitorSettings.lowBatteryThresholdPercent)% 时自动关闭保持亮屏", isOn: $monitorSettings.lowBatteryAutoReleaseKeepAwake)
+                            .font(.system(size: 12))
+
+                        Toggle("退出 Perch 时自动恢复合盖休眠", isOn: $monitorSettings.restoreLidSleepOnQuit)
+                            .font(.system(size: 12))
+                    }
+                }
+            }
+            .padding(18)
+        }
+        .frame(height: 580)
+    }
+
+    private func monitorSection<Content: View>(
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            content()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.primary.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                )
+        )
     }
 }

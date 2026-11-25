@@ -16,6 +16,11 @@ func runToCompletion(_ body: @escaping @MainActor () async -> Void) {
 
 let arguments = CommandLine.arguments
 
+if arguments.contains("--probe-sensors") {
+    MetricsEngine.runDiagnosticProbe()
+    exit(0)
+}
+
 if arguments.contains("--dump-items") {
     let items = MenuBarItem.all()
     print("菜单栏图标 \(items.count) 个（左 → 右）")
