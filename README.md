@@ -1,59 +1,76 @@
-# Perch
+<p align="center"><img src="Resources/AppIcon.png" width="128" alt="Perch icon"></p>
+<h1 align="center">Perch</h1>
+<p align="center">轻量原生 macOS 菜单栏工具：图标收纳 + 聚合面板 + 系统功耗/SMC 监控 + 防休眠控制。</p>
+<p align="center">A lightweight native Swift macOS menu bar manager with rule-based pinning, popover bar, SMC/power telemetry, and sleep control (~0.011% idle CPU).</p>
+<p align="center">
+  <a href="https://github.com/ye4wzp/perch/actions/workflows/build.yml"><img src="https://github.com/ye4wzp/perch/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Swift-Native-F05138?style=flat-square" alt="Swift">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square" alt="MIT License"></a>
+</p>
 
-macOS 菜单栏图标管理工具。Developer ID 直分发路线（非 App Store），因此可以使用私有 CGS API 与
-CGEvent 合成，功能不受沙盒限制。
+## 它能做什么
 
-## 构建运行
+Perch 走 Developer ID / 本地直分发路线（非 App Store 沙盒），纯原生 Swift + SwiftUI + AppKit 打造，把三类高频菜单栏需求合一，**空闲态 90 秒仅消耗 ~0.01 秒 CPU（≈0.011%）**：
+
+### 1. 菜单栏图标收纳与规则引擎
+- **两级隐藏区**：点击图标折叠/展开隐藏区，`⌥ + 点击` 展开「始终隐藏」区；也可按住 `⌘` 自由拖动图标。
+- **常驻名单是规则而非快照**：启动时与检测到新图标时自动归位，彻底解决「App 没有 `autosaveName`、每次重启图标就掉回隐藏区」的痛点。
+- **独立聚合浮动面板（PerchBar）**：开启后点击 Perch 不再撑开菜单栏，而在下方弹出浮动条显示隐藏图标截图，支持左键与右键 / `⌃ + 点击` 转发，连小红点角标都完整保留。
+- **按显示器配置自动切换 Profile**：按各屏幕显示器 UUID 自动保存并切换常驻名单（插拔外接屏延迟 2 秒平滑切换，新配置继承不清空），多显示器图标自动按屏过滤。
+- **贴心防误触**：指针停留在菜单栏、聚合面板或设置窗口打开时不会自动收起；首次启动不折叠，避免图标突然全部消失。
+
+### 2. 原生系统功耗与硬件监控仪表盘
+- **8 个独立可选状态栏模块**：功率（整机负载 / 电池端口 / 电源输入）、CPU、SMC 温度、风扇转速、内存 & Swap、GPU、网络、磁盘——全部可自由开关，且默认自动落在常驻区右侧，不会被收纳遮挡。
+- **点击展开实时仪表盘**：支持功率 / CPU / 温度 / GPU / 内存实时折线图、电池健康度与循环次数、耗电 Top 进程排行、以及当前阻止系统休眠的进程断言列表。
+
+### 3. 原生防休眠与合盖控制
+- **保持亮屏（Keep Display Awake）**：基于原生 `IOPMAssertion`，无需 `sudo`；支持 30 分钟 / 1 小时 / 2 小时 / 一直保持，并带**低电量自动释放保护**。
+- **合盖不休眠（Lid-Closed No Sleep）**：通过 `pmset -a disablesleep 1/0` 配合系统原生 Touch ID / 密码授权实现真合盖运行，退出应用时可选自动恢复系统默认休眠策略。
+
+## 构建与运行
+
+需要 macOS 14+ 与 Xcode / Swift 6 工具链：
 
 ```sh
-./Scripts/bundle.sh      # → build/Perch.app（universal，用钥匙串中的证书签名）
+./Scripts/bundle.sh      # → build/Perch.app（自动构建 universal 并用钥匙串证书签名）
 open build/Perch.app
 ```
 
-改名：`Package.swift`、`Resources/Info.plist`、`Scripts/bundle.sh` 三处的 `Perch` 字符串。
+> 也可以直接从 [Releases](https://github.com/ye4wzp/perch/releases/latest) 下载预构建应用包（未公证的 ad-hoc 签名首次打开需在“系统设置 → 隐私与安全性”放行）。
 
-## 当前状态（Phase 1／2／2.5／3／5 已完成）
-
-- 点击图标折叠/展开隐藏区，⌥ + 点击展开「始终隐藏」区
-- 右键 / ⌃ + 点击 → **设置…**：勾选常驻图标、自动重新隐藏、分隔符显隐、开机启动
-- **常驻名单是规则而不是快照**：启动时和检测到新图标时自动归位，
-  修复「App 没有 autosaveName、每次重启图标都掉回隐藏区」
-- 指针停留在菜单栏、或设置窗口开着时不会自动收起
-- 首次启动不折叠，避免用户图标集体消失
-
-也可以按住 ⌘ 拖动图标手动调整。
-
-### 权限
+### 权限说明
 
 | 权限 | 用途 | 缺失后果 |
 |---|---|---|
-| 辅助功能 | 投递合成事件 | 完全无法移动图标 |
-| 屏幕录制 | 读 `kCGWindowName` | 同一 App 的多个图标塌缩成一个身份（控制中心的电池/Wi-Fi/时钟分不开） |
+| 辅助功能 | 投递合成事件移动图标 | 无法移动图标或启用常驻归位 |
+| 屏幕录制 | 读取 `kCGWindowName` 与聚合面板截图 | 同 App 多个状态项（如控制中心的电池/Wi-Fi/时钟）无法区分，聚合面板无法截图 |
 
-两者齐备才启用常驻名单。**名单在屏幕录制授予前不会初始化**——否则会用 App 级别的粗身份
-建表，等 title 可读时全部失配，把用户刚设好的常驻图标又推回隐藏区。
+- 基础的隐藏/显示折叠、系统监控仪表盘与防休眠**不需要上述权限**。
+- 两者齐备才启用常驻名单。**名单在屏幕录制授予前不会初始化**——避免用 App 级粗身份建表，等标题可读时全部失配。
 
-基础的隐藏/显示不需要任何权限。
-
-### 调试命令
+### 调试与诊断命令
 
 ```sh
-Perch --dump-items                  # 列出所有图标：windowID / 归属 / title / 坐标 / 权限
-Perch --move 电池 right HItem        # 把电池移到分隔符右边（＝设为常驻）
-Perch --move SItem left 电池         # 把 Perch 自己的图标移到电池左边
+Perch --dump-items                     # 列出所有状态栏图标：windowID / 归属 / title / 坐标 / 权限
+Perch --move 电池 right HItem          # 把电池移到分隔符右边（设为常驻）
+Perch --move SItem left 电池           # 把 Perch 自己的图标移到电池左边
+Perch --capture-test /tmp/strip.png    # 捕获全部图标（含屏幕外隐藏项）并拼成校验长图
+Perch --probe-sensors                  # 一次性探测本机电池功率 / CPU / SMC 温度 / 风扇 / GPU / 内存 / Top 进程
 ```
 
-名称匹配窗口 title（`HItem`/`SItem`/`WiFi`）或 App 名（`电池`/`微信`）。移动结果由 AppKit
-写回各自的 `Preferred Position`，重启后保持。
+名称匹配窗口 `title`（`HItem` / `SItem` / `WiFi`）或 App 名（`电池` / `微信`）。移动结果由 AppKit 写回各自的 `Preferred Position`，重启后保持。
 
-运行期日志（移动失败、enforce 中止、Profile 切换、权限判定）：
+查看运行期日志（移动失败、`enforce` 中止、Profile 切换、权限判定）：
 
 ```sh
-log stream --predicate 'subsystem == "dev.local.perch"'            # 实时
-log show --last 1d --predicate 'subsystem == "dev.local.perch"'    # 回溯（本机 log show 有时查不到 Default 级别，实时流可靠）
+log stream --predicate 'subsystem == "dev.local.perch"'            # 实时流
+log show --last 1d --predicate 'subsystem == "dev.local.perch"'    # 回溯
 ```
 
-## 机制
+## 底层实现机制
+
+### 1. 零权限折叠原理
 
 菜单栏状态项从右向左排布，`preferredPosition` 越大越靠左：
 
@@ -62,140 +79,43 @@ log show --last 1d --predicate 'subsystem == "dev.local.perch"'    # 回溯（�
    position 2          position 1        position 0
 ```
 
-把某个分隔符的 `NSStatusItem.length` 设成 `10_000`，它左边的所有图标会被**物理挤出屏幕左边缘**——
-这就是全部的隐藏原理，不需要任何系统权限。展开状态下分隔符必须
-`image = nil` 且 `cell.isEnabled = false`，否则会露出一个 10000pt 宽的高亮按钮。
+把分隔符 `NSStatusItem.length` 设为 `10_000`，其左侧所有图标会被**物理挤出屏幕左边缘**——无需任何系统权限。展开态分隔符必须设 `image = nil` 且 `cell.isEnabled = false`，否则会露出 10000pt 宽的高亮按钮。
 
-分隔符有三种形态（`ControlItem.Presentation`）：`expanded`（10000pt 挤压）、
-`marker`（正常宽度显示箭头）、`discreet`（1pt，存在但不可见）。
-**关闭「显示分隔符图标」用的是 `discreet` 而不是移除状态项**——移除会把窗口一起带走，
-而分区判定、常驻规则、聚合面板全都依赖那个窗口的 frame，一移除就集体失效。
+分隔符有三种形态（`ControlItem.Presentation`）：`expanded`（10000pt 挤压）、`marker`（正常宽度显示箭头）、`discreet`（1pt 存在但不可见）。关闭「显示分隔符图标」用的是 `discreet` 而非移除状态项——移除会把底层窗口一起销毁，导致分区判定、常驻规则与聚合面板失去坐标锚点。
 
-位置持久化走 AppKit 自己的 `autosaveName`，落在用户默认域的
-`NSStatusItem Preferred Position <autosaveName>` 键上。移除状态项时 AppKit 会清掉该键，
-所以 `setPresent`（仅用于停用「始终隐藏」区）做了缓存回写。
+**折叠前必须确认自身图标在分隔符右侧**（`canCollapse`）：若顺序颠倒，10000pt 会把切换按钮自己也推出屏幕导致失联，因此顺序不对时宁可拒绝折叠。
 
-**折叠前必须确认自身图标在分隔符右侧**（`canCollapse`）。顺序反了再折叠，
-10000pt 会把切换图标自己也推出屏幕，而展开态的分隔符不可点击，位置又持久化——
-重启依然失联，只能删 defaults 恢复。所以顺序不对时宁可不折叠。
+### 2. 枚举与事件接力移动
 
-## 路线图
+- **枚举（`CGSPrivate.swift`）**：在 macOS 26 Tahoe 上，公开的 `CGWindowListCopyWindowInfo` 会把所有状态项报告为属于 Control Center（FB18327911），拿不到真实 owner PID；因此走私有 `CGSGetProcessMenuBarWindowList` + 批量 `CGWindowListCreateDescriptionFromArray`（过滤 `kCGWindowLayer == kCGStatusWindowLevel` 与外接屏断开残留的空 title 窗口，并按显示器边界做多屏过滤）。
+- **合成拖拽移动（`MenuBarItemMover`）**：合成 `⌘ + 左键拖拽`，落点靠事件字段 `windowID`（`0x33`）、`mouseEventWindowUnderMousePointer`、`eventTargetUnixProcessID` 路由，无需移动真实鼠标指针；通过**事件接力（`relay`）**投递（目标进程 tap → session tap → `postToPid`），确保不被 WindowServer 忽略，失败时必补发原位抬起防止卡死。
 
-### Phase 2 — 枚举与移动（已完成，需辅助功能权限）
+### 3. 聚合面板截图与点击转发
 
-**枚举**（`CGSPrivate.swift`）：`CGSGetProcessMenuBarWindowList` 取全部图标窗口 ID，
-再用**一次** `CGWindowListCreateDescriptionFromArray` 批量取归属/标题/坐标。
-必须按 `kCGWindowLayer == kCGStatusWindowLevel` 过滤，
-否则菜单栏本体（Window Server 的 Menubar 窗口，低一层）会混进来。
-需要最新坐标的场合（移动后确认）才单独调 `CGSGetScreenRectForWindow`。
+- **屏幕外截图（`ScreenCapture`）**：`ScreenCaptureKit` 无法捕获屏幕外窗口，因此通过间接协议调用 `CGWindowListCreateImageFromArray` 捕获隐藏图标（完整保留角标），并按菜单栏厚度居中裁切统一排版。
+- **点击转发（`MenuBarController.activate`）**：支持左键与右键 / `⌃ + 点击`。点击时临时将图标归位到分隔符右侧 → 触发点击 → 监测菜单窗口关闭后再移回隐藏区，期间屏蔽 `enforce()` 防止规则引擎抢移。
 
-**空 title 的窗口要丢弃**：外接显示器断开后，AppKit 为第二条菜单栏建的状态项窗口会残留——
-同进程、同层级、`kCGWindowName` 为空串、不在屏幕上，截图是透明的。不过滑掉的话它们会
-出现在设置列表和聚合面板里，而且电池的残留窗口恰好贴在分隔符右侧，每次 `enforce()` 都会
-先去拖它、失败、中止。无屏幕录制权限时 title 是 nil 而非空串，两者不冲突。
+> 已知边界：若目标 App 使用 `NSPopover` 而非 `NSMenu`，菜单层级检测可能无法感知其关闭时机而提前移回。
 
-**分区**（`MenuBarItem.partition`）：按 frame 与分隔符 frame 的 minX/maxX 比较。展开的分隔符
-minX 是很大的负数，被挤出去的图标在更左边，所以折叠/展开两种状态用同一套判定。
+### 4. 极低开销（~0.011% 空闲 CPU）的三要素
 
-**移动**（`MenuBarItemMover`）：合成 ⌘ + 左键拖拽。三个要点：
+1. **批量枚举**：`CGWindowListCreateDescriptionFromArray` 单次批量描述全部窗口，避免逐窗口 IPC 往返。
+2. **进程级缓存屏幕录制权限检测**：授权在重启前不生效，按生命周期缓存避免重复查询。
+3. **廉价变更门控**：轮询仅先用 `CGSGetProcessMenuBarWindowList` 比对窗口 ID 集合，变化时才构造 `MenuBarItem`；既省 CPU，又避免稳态触碰窗口标题读取（不反复点亮系统屏幕录制指示灯）。
 
-1. 鼠标按下事件的坐标用屏幕外的 `(20000, 20000)`——真正决定路由的是事件的
-   `windowID`（CGEventField `0x33`）、`mouseEventWindowUnderMousePointer` 和
-   `eventTargetUnixProcessID` 字段，所以指针不必移到图标上
-2. 抬起事件的 windowID 要填**目标邻居**的，落点 x 取邻居的 minX 或 maxX
-3. **事件不能直接 `post(tap: .cgSessionEventTap)`，会被窗口服务器忽略**。必须走接力
-   （`relay`）：先投一个 null 事件给目标进程 → 进程上的 tap 收到后把真事件投给 session tap
-   → session tap 上的 tap 收到后再 `postToPid` 投回进程。只有走完这一圈的事件才会生效
+## 签名与 TCC 权限（开发必读）
 
-按下之后要轮询 `CGSGetScreenRectForWindow` 确认 frame 真的变了；没变说明被拒绝，
-此时必须补发一个落在原位的抬起事件，否则图标会卡在拖拽状态。
+ad-hoc 签名每次重编译都会变化，**会导致 macOS TCC 静默作废已授予的辅助功能 / 屏幕录制权限**（系统设置里的开关看似仍开着，实际已失配）。
 
-⚠️ macOS 26 Tahoe：公开的 `CGWindowListCopyWindowInfo` 会把所有状态项报告为属于 Control Center
-（FB18327911，至今未修），拿不到真实 owner PID。枚举必须走私有 CGS API。
+`Scripts/bundle.sh` 会自动选取钥匙串里第一张可用的代码签名证书（如 Apple Development），签出的 Designated Requirement 不含 `cdhash`，重建后权限自动保留；无证书时回退到 ad-hoc 并给出提示。也可通过 `PERCH_SIGN_IDENTITY` 环境变量指定证书。
 
-⚠️ 多显示器下当前会把所有屏幕的图标混在一起，需要按 `CGDisplayBounds` 过滤。
+若遇到权限失配，执行以下命令清理旧 TCC 记录后重新授权即可：
 
-### Phase 2.5 — 常驻名单（已完成）
-
-名单存 `Settings.pinned`（`Set<String>`，身份为 `bundleID:title`）。`MenuBarController.enforce()`
-每次只算出**一个**错位图标并移动，移完重新枚举——因为一次移动会让周围所有图标的 frame 失效，
-提前规划出的批量方案会立刻过期。
-
-首次启用时不清空用户菜单栏，而是把当前可见的图标收编为初始名单
-（`adoptArrangementIfNeeded`）。变化靠 5 秒轮询发现：状态项出现的时间远晚于 App 启动，
-监听 `NSWorkspace` 的启动通知会漏。
-
-轮询比对的是**窗口 ID 集合而非身份集合**：App 重启后身份不变、窗口换新，
-而「重启后图标掉回隐藏区」正是本功能要修的主要场景，按身份门控会把它整个漏掉。
-
-### Phase 3 — 聚合展示（已完成）
-
-设置里打开「展开时用独立面板显示隐藏图标」后，点击 Perch 图标不再撑开菜单栏，
-而是在菜单栏下方弹出一条浮动面板，里面是隐藏图标的**截图**。
-
-**截图**（`ScreenCapture`）：**不能用 ScreenCaptureKit——它无法捕获屏幕外的窗口**，
-而隐藏图标恰恰全在屏幕外。只能用已废弃的 `CGWindowListCreateImageFromArray`，
-通过一个私有协议间接调用来规避弃用警告（`WindowListImage`）。实测 19/19 全部捕获成功，
-连角标都完整。各窗口内边距差异很大（74/58/50/34/26 px），需按菜单栏厚度居中裁切后再排版。
-
-**点击转发**（`MenuBarController.activate`）：直接给屏幕外的图标发点击事件没用——
-菜单会开在屏幕外。正确做法是**临时归位**：先把图标移到分隔符右边，点击，
-轮询 `kCGWindowLayer >= kCGPopUpMenuWindowLevel` 等菜单关闭，再移回原位。
-临时归位期间必须屏蔽 `enforce()`，否则会被规则引擎抢着移回隐藏区。
-
-⚠️ 若 App 用的是 NSPopover 而非 NSMenu，当前的菜单层级检测判不出来，会提前移回。
-
-### Phase 5 — 布局 Profile（已完成）
-
-每套显示器配置各存一份常驻名单（`Profile.swift`），插拔显示器时自动切换。
-key 由各屏幕的显示器 UUID（`CGDisplayCreateUUIDFromDisplayID`）排序拼成。早先用
-`localizedName@WxH`，结果同一块内建屏每换一次缩放就多一套 Profile，插拔瞬间名字还可能为空；
-启动时会把旧 key 里与当前配置同名的那套迁移到 UUID key，其余删除。
-
-`Settings.pinned` 改为代理到当前 Profile，因此 `enforce()` / `adoptArrangementIfNeeded()` /
-勾选逻辑全部无需改动。
-
-两个关键处理：
-
-- **新配置继承而非清空**：新建 Profile 的 `pinned` 为 nil，交给既有的收编逻辑接手当前排布，
-  否则第一次接显示器会把菜单栏扫空。
-- **延迟 2 秒再切**：`didChangeScreenParametersNotification` 在插拔时连发多次，
-  且菜单栏仍在重排，立即收编会把**运动中的中间态**记成规则。
-
-### Phase 4 — 产品化（未做）
-
-- Sparkle 自动更新
-- 授权：Ed25519 离线签名许可证，公钥硬编码，机器码绑定（不做纯本地日期锚点——删 plist 即可重置）
-- 差异化候选（Ice 至今未实现）：图标分组、条件触发显示（按 Wi-Fi / 时间段切换 Profile）
-
-## 开销
-
-空闲态 **90 秒消耗 0.01 秒 CPU（≈0.011%）**。达到这个数需要三件事，缺一件就会退化到 ~4%：
-
-1. **批量枚举**：`CGWindowListCreateDescriptionFromArray` 一次描述所有窗口。
-   逐个查询是每窗口一次窗口服务器往返，19 个图标 × 每轮扫描 × 多处调用 ≈ 每秒 20+ 次往返。
-2. **缓存屏幕录制检测**：该检测本身要查窗口服务器，而且授权在重启前不生效，
-   所以按进程生命周期缓存才是正确语义。
-3. **廉价变更门控**：轮询先用 `CGSGetProcessMenuBarWindowList` 比对窗口 ID 集合，
-   变了才构造 `MenuBarItem`。**读 title 属于屏幕捕捉行为，会点亮系统的录制指示灯**，
-   门控之后稳态完全不碰捕捉 API。
-
-真正的截图只在聚合面板打开的那一瞬发生。
-
-## 签名与权限（开发时必读）
-
-ad-hoc 签名每次构建都会变，**TCC 会作废之前授予的辅助功能 / 屏幕录制权限**——
-系统设置里的勾看着还在，实际已经失配。
-
-`bundle.sh` 会自动选取钥匙串里第一张可用的代码签名证书（如 Apple Development），
-用它签出的指定要求形如：
-
-```
-identifier "dev.local.perch" and anchor apple generic and certificate leaf[subject.CN] = "..."
+```sh
+tccutil reset Accessibility dev.local.perch
+tccutil reset ScreenCapture dev.local.perch
 ```
 
-**不含 cdhash**，所以重建后权限依然有效。没有证书时回退 ad-hoc 并给出提示。
-用 `PERCH_SIGN_IDENTITY` 环境变量可指定其他身份。
+## License
 
-若权限已经失配，`tccutil reset Accessibility dev.local.perch`
-（及 `ScreenCapture`）清掉旧记录后重新授权。
+[MIT](LICENSE) © 2026 ye4wzp
