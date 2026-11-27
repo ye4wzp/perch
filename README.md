@@ -4,10 +4,12 @@
 <p align="center">A lightweight native Swift macOS menu bar manager with rule-based pinning, popover bar, SMC/power telemetry, and sleep control (~0.011% idle CPU).</p>
 <p align="center">
   <a href="https://github.com/ye4wzp/perch/actions/workflows/build.yml"><img src="https://github.com/ye4wzp/perch/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+  <a href="https://github.com/ye4wzp/perch/releases/latest"><img src="https://img.shields.io/github/v/release/ye4wzp/perch?style=flat-square" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-Native-F05138?style=flat-square" alt="Swift">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square" alt="MIT License"></a>
 </p>
+<p align="center"><img src="docs/media/hero-cover.png" width="860" alt="Perch — macOS Menu Bar"></p>
 
 ## 它能做什么
 
